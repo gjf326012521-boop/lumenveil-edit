@@ -98,7 +98,30 @@ bool ensureUpscaler(const P12Shared& s, UINT inW, UINT inH, UINT outW, UINT outH
     cd.maxRenderSize = { inW, inH };
     cd.maxUpscaleSize = { outW, outH };
     cd.fpMessage = ffxMsg;
-    const ffxReturnCode_t r = g_ffx.CreateContext(&g_up, &cd.header, nullptr);
+    ffxReturnCode_t r = g_ffx.CreateContext(&g_up, &cd.header, nullptr);
+    if (r != FFX_API_RETURN_OK && ver.header.pNext) {  // forced version failed: find which parameter it rejects
+        const uint32_t base = cd.flags;
+        const uint32_t tries[] = {
+            base | FFX_UPSCALE_ENABLE_DEBUG_CHECKING,       // same flags, plus AMD's own error messages
+            base & ~FFX_UPSCALE_ENABLE_AUTO_EXPOSURE,       // without auto exposure
+            base & ~FFX_UPSCALE_ENABLE_HIGH_DYNAMIC_RANGE,  // without HDR input
+            0u,                                             // no flags at all
+        };
+        for (uint32_t f : tries) {
+            cd.flags = f;
+            g_up = nullptr;
+            r = g_ffx.CreateContext(&g_up, &cd.header, nullptr);
+            logf("fsr: retry flags 0x%x: %u", f, r);
+            if (r == FFX_API_RETURN_OK) break;
+        }
+        if (r != FFX_API_RETURN_OK) {  // last try: original flags, without the API version desc
+            cd.flags = base;
+            be.header.pNext = ver.header.pNext;
+            g_up = nullptr;
+            r = g_ffx.CreateContext(&g_up, &cd.header, nullptr);
+            logf("fsr: retry without version desc: %u", r);
+        }
+    }
     ffxQueryGetProviderVersion q = {};
     q.header.type = FFX_API_QUERY_DESC_TYPE_GET_PROVIDER_VERSION;
     if (r == FFX_API_RETURN_OK && g_ffx.Query(&g_up, &q.header) == FFX_API_RETURN_OK && q.versionName)
