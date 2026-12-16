@@ -14,6 +14,8 @@
 #include <ffx_upscale.h>
 #include <ffx_framegeneration.h>
 #include <dx12/ffx_api_framegeneration_dx12.h>
+#include <cstring>
+#include <vector>
 
 namespace {
 HMODULE g_dll;
@@ -42,6 +44,35 @@ UINT g_upIn[2], g_upOut[2];
 char g_upVersion[32];
 LARGE_INTEGER g_upLast;
 Up12Tex g_color, g_out;  // FSR's input colour and output, shared with the game's D3D11 device
+ffxOverrideVersion g_upOverride;  // kept alive with the context
+
+// [fsr] version in ffxv_dlss.ini: empty = AMD's loader picks (as before); otherwise the first provider whose name
+// starts with it, e.g. "4.1.2" or "4". Always logs every upscaler version the loader can see.
+bool pickUpscalerVersion(ID3D12Device* dev, uint64_t* id) {
+    wchar_t wantW[32] = {};
+    GetPrivateProfileStringW(L"fsr", L"version", L"", wantW, 32, path(L"ffxv_dlss.ini").c_str());
+    char want[32];
+    snprintf(want, sizeof want, "%S", wantW);
+    ffxQueryDescGetVersions q = {};
+    q.header.type = FFX_API_QUERY_DESC_TYPE_GET_VERSIONS;
+    q.createDescType = FFX_API_CREATE_CONTEXT_DESC_TYPE_UPSCALE;
+    q.device = dev;
+    uint64_t n = 0;
+    q.outputCount = &n;
+    if (g_ffx.Query(nullptr, &q.header) != FFX_API_RETURN_OK || !n) { logf("fsr: no upscaler versions listed"); return false; }
+    std::vector<uint64_t> ids(n);
+    std::vector<const char*> names(n);
+    q.versionIds = ids.data();
+    q.versionNames = names.data();
+    if (g_ffx.Query(nullptr, &q.header) != FFX_API_RETURN_OK) { logf("fsr: upscaler version query failed"); return false; }
+    bool found = false;
+    for (uint64_t i = 0; i < n; ++i) {
+        logf("fsr: upscaler version available: %s (id 0x%llx)", names[i] ? names[i] : "?", (unsigned long long)ids[i]);
+        if (!found && want[0] && names[i] && strncmp(names[i], want, strlen(want)) == 0) { *id = ids[i]; found = true; }
+    }
+    if (want[0]) logf("fsr: [fsr] version=%s: %s", want, found ? "override" : "no match, loader's choice");
+    return found;
+}
 
 bool ensureUpscaler(const P12Shared& s, UINT inW, UINT inH, UINT outW, UINT outH) {
     if (g_up && g_upIn[0] == inW && g_upIn[1] == inH && g_upOut[0] == outW && g_upOut[1] == outH) return true;
@@ -49,6 +80,13 @@ bool ensureUpscaler(const P12Shared& s, UINT inW, UINT inH, UINT outW, UINT outH
     ffxCreateContextDescUpscaleVersion ver = {};
     ver.header.type = FFX_API_CREATE_CONTEXT_DESC_TYPE_UPSCALE_VERSION;
     ver.version = FFX_UPSCALER_VERSION;
+    uint64_t overrideId = 0;
+    if (pickUpscalerVersion(s.dev, &overrideId)) {
+        g_upOverride = {};
+        g_upOverride.header.type = FFX_API_DESC_TYPE_OVERRIDE_VERSION;
+        g_upOverride.versionId = overrideId;
+        ver.header.pNext = &g_upOverride.header;
+    }
     ffxCreateBackendDX12Desc be = {};
     be.header.type = FFX_API_CREATE_CONTEXT_DESC_TYPE_BACKEND_DX12;
     be.header.pNext = &ver.header;
