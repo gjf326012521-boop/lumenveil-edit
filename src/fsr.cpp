@@ -99,28 +99,12 @@ bool ensureUpscaler(const P12Shared& s, UINT inW, UINT inH, UINT outW, UINT outH
     cd.maxUpscaleSize = { outW, outH };
     cd.fpMessage = ffxMsg;
     ffxReturnCode_t r = g_ffx.CreateContext(&g_up, &cd.header, nullptr);
-    if (r != FFX_API_RETURN_OK && ver.header.pNext) {  // forced version failed: find which parameter it rejects
-        const uint32_t base = cd.flags;
-        const uint32_t tries[] = {
-            base | FFX_UPSCALE_ENABLE_DEBUG_CHECKING,       // same flags, plus AMD's own error messages
-            base & ~FFX_UPSCALE_ENABLE_AUTO_EXPOSURE,       // without auto exposure
-            base & ~FFX_UPSCALE_ENABLE_HIGH_DYNAMIC_RANGE,  // without HDR input
-            0u,                                             // no flags at all
-        };
-        for (uint32_t f : tries) {
-            cd.flags = f;
-            g_up = nullptr;
-            r = g_ffx.CreateContext(&g_up, &cd.header, nullptr);
-            logf("fsr: retry flags 0x%x: %u", f, r);
-            if (r == FFX_API_RETURN_OK) break;
-        }
-        if (r != FFX_API_RETURN_OK) {  // last try: original flags, without the API version desc
-            cd.flags = base;
-            be.header.pNext = ver.header.pNext;
-            g_up = nullptr;
-            r = g_ffx.CreateContext(&g_up, &cd.header, nullptr);
-            logf("fsr: retry without version desc: %u", r);
-        }
+    if (r == FFX_API_RETURN_ERROR_PARAMETER && ver.header.pNext) {
+        // community FSR 4 builds (patched from AMD's 4.1.1 DLL) refuse the 4.1.2 API version desc: create without it
+        be.header.pNext = ver.header.pNext;  // keep the version override, drop the API version desc
+        g_up = nullptr;
+        r = g_ffx.CreateContext(&g_up, &cd.header, nullptr);
+        logf("fsr: forced version refused the API version desc, created without it: %u", r);
     }
     ffxQueryGetProviderVersion q = {};
     q.header.type = FFX_API_QUERY_DESC_TYPE_GET_PROVIDER_VERSION;
