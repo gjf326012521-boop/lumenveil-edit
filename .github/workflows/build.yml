@@ -9,16 +9,17 @@ jobs:
           submodules: recursive
       - name: Streamline SDK 2.14 headers
         shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
-          tag=$(gh release list -R NVIDIA-RTX/Streamline --limit 50 --json tagName -q '.[].tagName' | grep '2\.14' | head -1)
+          repo=https://github.com/NVIDIA-RTX/Streamline.git
+          tag=$(git ls-remote --tags "$repo" | sed 's#.*refs/tags/##; s#\^{}##' | grep -E '^v?2\.14' | sort -V | tail -1)
           echo "Streamline tag: $tag"
-          gh release download "$tag" -R NVIDIA-RTX/Streamline --pattern '*.zip' -D sl
-          cd sl && 7z x -y *.zip > /dev/null
-          inc=$(dirname "$(find . -name sl.h | head -1)")
-          mkdir -p ../third_party/streamline
-          cp -r "$inc" ../third_party/streamline/include
+          if [ -z "$tag" ]; then echo "No 2.14 tag. Tags found:"; git ls-remote --tags "$repo" | tail -30; exit 1; fi
+          git clone --depth 1 --branch "$tag" "$repo" sl
+          rm -rf third_party/streamline/include
+          mkdir -p third_party/streamline
+          cp -r sl/include third_party/streamline/include
+          ls third_party/streamline/include
+          test -f third_party/streamline/include/sl.h || { echo "sl.h still missing"; find sl -name sl.h; exit 1; }
       - uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: x64
